@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REIS AI</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#17191c;color:#eceef0;font:16px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:16px}h1{font-size:1.3rem}h2{font-size:1.05rem;margin-top:28px}
+.item{border-bottom:1px solid #343941;padding:14px 0;overflow-wrap:anywhere}small{color:#9aa3ab}a{color:#d9ae5f}
+input,select,button{font:inherit;color:inherit;background:#212429;border:1px solid #343941;border-radius:6px;padding:10px 12px}
+input,select{width:100%;margin:4px 0}button{cursor:pointer;margin:6px 8px 0 0;border-color:#d9ae5f;color:#d9ae5f}[hidden]{display:none}
+</style></head><body><main>
+<h1>REIS AI</h1><p id="st" role="status"></p>
+<form id="login"><input id="em" type="email" required placeholder="E-mail" autocomplete="username"><input id="pw" type="password" required placeholder="Senha" autocomplete="current-password"><button>Entrar</button></form>
+<div id="app" hidden>
+<form id="busca"><select id="cat" aria-label="Área">
+<option value='["amenity"="restaurant"]|Restaurante'>Restaurantes</option>
+<option value='["amenity"="fast_food"]|Lanchonete'>Lanchonetes</option>
+<option value='["name"~"a[çc]a[ií]",i]|Açaiteria'>Açaiterias</option>
+<option value='["shop"="clothes"]|Loja de roupas'>Lojas de roupas</option>
+<option value='["shop"="convenience"]|Pequeno comércio'>Mercadinhos</option></select>
+<input id="cid" required value="Manaus" aria-label="Cidade (nome exato)"><input id="uf" required value="AM" maxlength="2" aria-label="UF"><button>Buscar empresas</button></form>
+<div id="res"></div><small>Dados de busca © <a href="https://www.openstreetmap.org/copyright">colaboradores do OpenStreetMap</a></small>
+<h2>Leads aprovados</h2><div id="db"></div></div>
+</main>
+<script>
+const U='https://fsatjimiynprieizvzfy.supabase.co',K='sb_publishable_WiL2dJ70xHBfHv8fc5tGVQ_DLM3w1bF';
+const $=i=>document.getElementById(i),say=t=>$('st').textContent=t;
+let token=null;try{token=sessionStorage.getItem('tk')}catch(e){}
+function el(tag,text,parent){const e=document.createElement(tag);if(text)e.textContent=text;parent&&parent.append(e);return e}
+function sair(){token=null;try{sessionStorage.removeItem('tk')}catch(e){}$('app').hidden=true;$('login').hidden=false}
+async function api(path,opt={}){const r=await fetch(U+path,{...opt,headers:{apikey:K,'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token}),...opt.headers}});
+ const j=await r.json().catch(()=>null);
+ if(!r.ok){if(r.status===401){sair();throw Error('Sessão expirada. Entre de novo.')}throw Error(j?.msg||j?.message||j?.error_description||'Erro '+r.status)}return j}
+function abrir(){$('login').hidden=true;$('app').hidden=false;listar()}
+$('login').onsubmit=async e=>{e.preventDefault();say('Entrando…');
+ try{const j=await api('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:$('em').value,password:$('pw').value})});token=j.access_token;try{sessionStorage.setItem('tk',token)}catch(e){}$('pw').value='';say('');abrir()}
+ catch(x){say(x.message)}};
+function link(p,url){const a=el('a','Ver fonte',p);if(/^https:\/\//.test(url)){a.href=url;a.target='_blank';a.rel='noopener'}}
+async function listar(){try{const rows=await api('/rest/v1/leads?select=*&order=aprovado_em.desc&limit=200'),box=$('db');box.textContent=rows.length?'':'Nenhum lead visível ainda.';
+ rows.forEach(l=>{const d=el('div','',box);d.className='item';el('b',l.nome,d);el('div',`${l.telefone}, ${l.area_atuacao}, ${l.cidade}`,d);link(d,l.fonte_url);
+  if(l.nao_contatar)el('b',' Não contatar',d);else{el('br','',d);const b=el('button','Marcar como não contatar',d);b.onclick=async()=>{if(!confirm('Bloquear este contato?'))return;try{await api('/rest/v1/leads?id=eq.'+l.id,{method:'PATCH',body:'{"nao_contatar":true}'});listar()}catch(x){say(x.message)}}}})}
+ catch(x){say(x.message)}}
+$('busca').onsubmit=async e=>{e.preventDefault();const [filtro,area]=$('cat').value.split('|'),cidade=$('cid').value.trim().replace(/["\\]/g,''),uf=$('uf').value.toUpperCase().replace(/[^A-Z]/g,'');
+ const btn=e.submitter;btn.disabled=true;$('res').textContent='';say('Buscando…');
+ const q=`[out:json][timeout:40];area["ISO3166-2"="BR-${uf}"]->.s;rel(area.s)["boundary"="administrative"]["admin_level"="8"]["name"="${cidade}"];map_to_area->.c;nwr(area.c)${filtro};out tags center 200;`;
+ try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})});
+  if(!r.ok)throw Error('O servidor de mapas está ocupado. Tente em alguns minutos.');
+  let n=0;for(const x of (await r.json()).elements){const t=x.tags||{};
+   let tel=(t['contact:whatsapp']||t.phone||t['contact:phone']||'').split(';')[0].replace(/\D/g,'');
+   if(tel.startsWith('55')&&tel.length>11)tel=tel.slice(2);
+   if(!t.name||!/^\d{10,11}$/.test(tel))continue;n++;
+   const fonte=`https://www.openstreetmap.org/${x.type}/${x.id}`,site=t.website||t['contact:website']||'';
+   const d=el('div','',$('res'));d.className='item';el('b',t.name,d);el('div',`${tel}, ${area}`,d);el('div',site?'Site informado: '+site:'Site não informado no mapa (verifique antes).',d);link(d,fonte);el('br','',d);
+   const ok=el('button','Aprovar e salvar',d),no=el('button','Descartar',d);no.onclick=()=>d.remove();
+   ok.onclick=async()=>{ok.disabled=true;try{const s=await api('/rest/v1/leads?on_conflict=telefone',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({nome:t.name,telefone:tel,area_atuacao:area,cidade:`${cidade}, ${uf}`,fonte_url:fonte,observacoes:site?'Site: '+site:null})});
+     ok.textContent=s.length?'Salvo':'Telefone já cadastrado';no.remove();listar()}catch(x){ok.disabled=false;say(x.message)}}}
+  say(n?`${n} empresas com telefone. Confira antes de aprovar.`:'Nenhuma empresa com telefone encontrada no mapa. Tente outra área ou cidade.')}
+ catch(x){say(x.message)}btn.disabled=false};
+if(token)abrir();
+</script></body></html>
